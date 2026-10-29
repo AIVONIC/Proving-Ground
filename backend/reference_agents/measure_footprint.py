@@ -55,16 +55,6 @@ PLATFORMS = {
             "db": "Postgres: flows and sessions",
         },
     },
-    "Onyx": {
-        "match": r"^onyx-",
-        "roles": {
-            "api_server": "the REST API",
-            "relational_db": "Postgres",
-        },
-        "note": "Onyx Lite. The full stack adds OpenSearch, MinIO, Redis and two "
-                "model servers; Lite drops them, which is correct here because "
-                "nothing is indexed.",
-    },
     "Flowise": {"match": r"^pg-ref-flowise$", "roles": {"flowise": "everything, in one container"}},
     "CrewAI": {"match": r"^$", "roles": {}, "note": "No container at all: a Python process. "
                "CrewAI is not a chat product, so there is no server to run."},

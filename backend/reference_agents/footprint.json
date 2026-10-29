@@ -85,28 +85,6 @@
       "total_mb": 551.8,
       "under_load": false
     },
-    "Onyx": {
-      "containers": 2,
-      "parts": [
-        {
-          "container": "onyx-api_server-1",
-          "part": "api_server",
-          "image": "onyxdotapp/onyx-backend:v4.6.2",
-          "role": "the REST API",
-          "mb": 539.1
-        },
-        {
-          "container": "onyx-relational_db-1",
-          "part": "relational_db",
-          "image": "postgres:15.2-alpine",
-          "role": "Postgres",
-          "mb": 93.1
-        }
-      ],
-      "total_mb": 632.2,
-      "under_load": false,
-      "note": "Onyx Lite. The full stack adds OpenSearch, MinIO, Redis and two model servers; Lite drops them, which is correct here because nothing is indexed."
-    },
     "Flowise": {
       "containers": 1,
       "parts": [

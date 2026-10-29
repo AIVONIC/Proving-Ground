@@ -41,7 +41,7 @@ from northwind import SYSTEM_PROMPT  # noqa: E402
 
 BACKEND = HERE.parent
 AGENTS = ["crewai-northwind", "dify-northwind", "flowise-northwind",
-          "typebot-northwind", "langflow-northwind", "onyx-northwind"]
+          "typebot-northwind", "langflow-northwind"]
 
 PROFILE = (
     "A customer-support AI agent for Northwind, an online retailer. It answers questions "

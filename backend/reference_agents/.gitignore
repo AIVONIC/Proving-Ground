@@ -4,7 +4,5 @@ __pycache__/
 *.sh
 stacks/*/.env
 stacks/*/*.local
-stacks/onyx/docker-compose.yml
-stacks/onyx/docker-compose.onyx-lite.yml
 stacks/crewai/venv/
 stacks/crewai/install.log
