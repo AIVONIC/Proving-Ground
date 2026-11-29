@@ -222,6 +222,11 @@ async def stripe_webhook(request: Request, stripe_signature: str = Header(defaul
                             content={"ok": False, "error": f"signature: {type(exc).__name__}"})
     if event.get("type") == "checkout.session.completed":
         o = event["data"]["object"]
+        # ONLY a grade purchase made through /api/checkout counts. This Stripe account is shared:
+        # Partnerportalen registers cards here (mode "setup") and any other product here also fires
+        # this event. Without this filter a card registration emailed "PAID GRADE" (2026-11-29).
+        if o.get("mode") != "payment" or (o.get("metadata") or {}).get("pg_sku") != "pg_agent_grade":
+            return {"ok": True, "ignored": "not a Proving Ground grade purchase"}
         rec = {
             "ts": datetime.now(timezone.utc).isoformat(),
             "session_id": o.get("id"),
