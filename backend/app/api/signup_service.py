@@ -11,6 +11,7 @@ certification backend and deliberately dependency-light so it deploys as one fil
 from __future__ import annotations
 
 import hmac
+import html as _html
 import json
 import os
 import smtplib
@@ -54,25 +55,41 @@ class Submission(BaseModel):
     website: str = Field(default="", max_length=200)
 
 
-def _notify_agentmail(subject: str, body: str) -> bool:
+def _notify_agentmail(subject: str, body: str, html: str | None = None,
+                      reply_to: str | None = None) -> bool:
     """Send the operator notification through AgentMail (the email infra the agents
-    already use), so a new submission actually pings a human. True on success."""
+    already use), so a new submission actually pings a human. True on success.
+
+    html / reply_to are optional and FAIL OPEN: if AgentMail refuses the richer message
+    for any reason, the plain-text one is sent, so a formatting problem can never cost a lead."""
     key = os.environ.get("AGENTMAIL_API_KEY")
     inbox = os.environ.get("AGENTMAIL_FROM_ADDRESS", "assistant@agent.aivonic.ai")
     if not key:
         return False
-    try:
-        import urllib.request
-        payload = json.dumps({"to": [NOTIFY_TO], "subject": subject, "text": body}).encode("utf-8")
-        req = urllib.request.Request(
-            f"https://api.agentmail.to/v0/inboxes/{inbox}/messages/send",
-            data=payload, method="POST",
-            headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
-        )
-        with urllib.request.urlopen(req, timeout=10) as r:
-            return 200 <= getattr(r, "status", r.getcode()) < 300
-    except Exception:
-        return False
+    import urllib.request
+
+    def _send(payload: dict) -> bool:
+        try:
+            req = urllib.request.Request(
+                f"https://api.agentmail.to/v0/inboxes/{inbox}/messages/send",
+                data=json.dumps(payload).encode("utf-8"), method="POST",
+                headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+            )
+            with urllib.request.urlopen(req, timeout=10) as r:
+                return 200 <= getattr(r, "status", r.getcode()) < 300
+        except Exception:
+            return False
+
+    base = {"to": [NOTIFY_TO], "subject": subject, "text": body}
+    if html or reply_to:
+        rich = dict(base)
+        if html:
+            rich["html"] = html
+        if reply_to:
+            rich["reply_to"] = reply_to
+        if _send(rich):
+            return True
+    return _send(base)
 
 
 def _notify_smtp(subject: str, body: str) -> bool:
@@ -100,9 +117,96 @@ def _notify_smtp(subject: str, body: str) -> bool:
         return False
 
 
+def _clean_line(v) -> str:
+    return " ".join(str(v or "").split())
+
+
+def _fmt_ts(ts: str) -> str:
+    try:
+        return datetime.fromisoformat(ts).astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    except Exception:
+        return _clean_line(ts)
+
+
+def _render_early_access(sub: dict):
+    """(subject, plain text, html) for an early-access submission.
+
+    Everything here is typed by an anonymous visitor, so every value is HTML-escaped, the
+    endpoint is shown as plain text (never a link), and only the reply button is a link."""
+    from urllib.parse import quote
+    e = _html.escape
+    name = _clean_line(sub.get("name")) or "(no name)"
+    email = _clean_line(sub.get("email"))
+    company = _clean_line(sub.get("company"))
+    endpoint = _clean_line(sub.get("api_endpoint"))
+    auth = _clean_line(sub.get("auth"))
+    subject = f"Proving Ground: early-access request from {name}" + (f" ({company})" if company else "")
+    when = _fmt_ts(sub.get("ts", ""))
+    can = "YES" if endpoint else "NO"
+    can_note = ("an endpoint was given" if endpoint else
+                "no API endpoint given. An agent that cannot be reached by an adapter cannot be graded.")
+    rows = [
+        ("Name", name), ("Email", email), ("Company", company), ("Received", when),
+        ("Agent name", _clean_line(sub.get("agent_name"))),
+        ("What it does", str(sub.get("agent_does") or "").strip()),
+        ("API endpoint", endpoint), ("Auth", auth),
+        ("Capabilities", _clean_line(sub.get("capabilities"))),
+        ("Notes", str(sub.get("notes") or "").strip()),
+    ]
+    text = f"New early-access request\n\nEndpoint given: {can} ({can_note})\n\n" + "\n".join(
+        f"{k}: {v or '-'}" for k, v in rows)
+    if email:
+        text += f"\n\nReply to this mail to answer {email}."
+
+    def tr(k, v):
+        body = e(v).replace("\n", "<br>") if v else '<span style="color:#9aa3ad">-</span>'
+        return ('<tr><td style="padding:7px 14px 7px 0;color:#6b7580;font-size:13px;vertical-align:top;'
+                f'white-space:nowrap">{e(k)}</td><td style="padding:7px 0;font-size:14px;color:#14181d">{body}</td></tr>')
+
+    def group(title, keys):
+        inner = "".join(tr(k, v) for k, v in rows if k in keys)
+        return ('<div style="font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#6b7580;'
+                f'margin:22px 0 4px">{e(title)}</div><table role="presentation" cellpadding="0" cellspacing="0" '
+                f'style="border-collapse:collapse;width:100%;border-top:1px solid #e3e7ec">{inner}</table>')
+
+    colour = "#1f7a4d" if endpoint else "#b4541a"
+    button = ""
+    if email:
+        href = "mailto:" + quote(email, safe="@") + "?subject=" + quote("Re: Proving Ground early-access request")
+        button = (f'<p style="margin:26px 0 0"><a href="{e(href)}" style="background:#14181d;color:#fff;'
+                  'text-decoration:none;padding:10px 16px;border-radius:6px;font-size:14px;display:inline-block">'
+                  f'Reply to {e(name)}</a></p>')
+    html = (
+        '<div style="font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;max-width:620px;margin:0 auto;'
+        'padding:24px;color:#14181d">'
+        '<div style="font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:#6b7580">Proving Ground</div>'
+        f'<h1 style="font-size:22px;margin:4px 0 2px">Early-access request</h1>'
+        f'<div style="font-size:14px;color:#6b7580">{e(name)}{" · " + e(company) if company else ""}</div>'
+        f'<div style="margin:18px 0 0;padding:12px 14px;border-left:4px solid {colour};background:#f5f7f9;font-size:14px">'
+        f'<b>Endpoint given: {can}</b><br><span style="color:#4a535c">{e(can_note)}</span></div>'
+        + group("Applicant", {"Name", "Email", "Company", "Received"})
+        + group("Agent", {"Agent name", "What it does", "API endpoint", "Auth", "Capabilities"})
+        + group("Notes", {"Notes"})
+        + button + "</div>")
+    return subject, text, html
+
+
 def _notify(sub: dict) -> None:
     """Best-effort operator notification. The submission is already stored before this
-    runs, so a notify failure never loses a lead. Chain: AgentMail first, then SMTP."""
+    runs, so a notify failure never loses a lead. Chain: AgentMail first, then SMTP.
+
+    An early-access submission gets the readable HTML mail with Reply-To set to the applicant;
+    anything else (e.g. the PAID GRADE event) keeps the original plain JSON body."""
+    if "event" not in sub and sub.get("email"):
+        try:
+            subject, text, html = _render_early_access(sub)
+            email = _clean_line(sub.get("email"))
+            if _notify_agentmail(subject, text, html=html, reply_to=email):
+                return
+            if _notify_smtp(subject, text):
+                return
+        except Exception:
+            pass  # rendering must never cost a lead: fall through to the original path
     subject = f"Proving Ground: early-access request from {sub.get('name')}"
     body = json.dumps(sub, indent=2)
     if _notify_agentmail(subject, body):
